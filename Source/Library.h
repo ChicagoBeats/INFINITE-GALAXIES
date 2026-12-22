@@ -12,11 +12,10 @@
 #include "FpBank.h"
 #include "TrinityPresets.h"
 #include "TmRecipes.h"
-#include "MotherlandAll.h"
 
 namespace lib {
 struct Item { std::string name; Patch patch; float reverb, chorus, delay; };
-enum Kind { Original, Galaxy, Fp, Trance, Trinity, Tm, Motherland, MotherlandGen };
+enum Kind { Original, Galaxy, Fp, Trance, Trinity, Tm };
 struct Cat { std::string name; int kind, a, b; int64_t count; };
 
 inline float lim (float v, float lo, float hi) { return std::max (lo, std::min (hi, v)); }
@@ -43,10 +42,6 @@ inline const std::vector<Cat>& cats()
             v.push_back ({ std::string (tr::bankName (b)) + " - " + tr::categoryName (b, c), Trance, b, c, tr::count (b, c) });
         for (int d = 0; d < 20; ++d) v.push_back ({ std::string ("TM Trinity - ") + triDept[d], Trinity, d, 0, 25 });
         for (int r = 0; r < 42; ++r) v.push_back ({ std::string ("TM - ") + recipes[r].cat, Tm, r, 0, tmId (r, -1) });
-        for (int b = 0; b < motherland::numBanks; ++b)
-            v.push_back ({ motherland::banks[b].name, Motherland, b, 0, motherland::banks[b].count });
-        for (int g = 0; g < motherland::numGenerators; ++g)
-            v.push_back ({ motherland::generatorNames[g], MotherlandGen, g, 0, motherland::generatorCounts[g] });
         return v; }();
     return all;
 }
@@ -112,12 +107,6 @@ inline Item get (int cat, int64_t idx)
         const int n = c.a * 25 + i; const float* d = triData[n]; const int engine[] { 2,1,4,3,0,3 }; const int e = engine[(int) d[0]];
         Patch p { e, 0.006f, lim (d[10], 300, 12000), lim ((d[11] - 0.5f) / 4, 0, 0.9f), lim (d[12], 0, 1), lim (d[17], 0.002f, 2), lim (d[18], 0.05f, 3), lim (d[19], 0.15f, 1), lim (d[20], 0.05f, 4), e == 2 || e == 4 ? 1.0f : 0.3f };
         return { triNames[n], p, lim (d[27], 0, 0.6f), lim (d[23], 0, 0.6f), lim (d[24], 0, 0.5f) }; }
-    if (c.kind == Motherland) {
-        const auto& p = motherland::handPreset (motherland::banks[c.a].offset + idx);
-        return { p.name, p.patch, p.reverb, p.chorus, p.delay }; }
-    if (c.kind == MotherlandGen) {
-        const auto it = motherland::generateByBank (c.a, idx);
-        return { it.name, it.patch, it.reverb, it.chorus, it.delay }; }
     const int id = tmId (c.a, i), v = id < 640 ? id % 20 : id < 16480 ? 20 + (id - 640) % 1980 : (id - 16480) % 500; const auto& r = recipes[c.a];
     static const char* w[] { "Crimson","Chrome","Velvet","Solar","Lunar","Neon","Magic","Royal","Ember","Frost","Cosmic","Shadow","Golden","Electric","Crystal","Storm","Dream","Titan","Ruby","Phantom" };
     static const char* nn[] { "Sky","River","Crown","City","Flame","Wave","Star","Halo","Glass","Desert","Ocean","Engine","Mirage","Pulse","Horizon","Tiger","Comet","Temple","Garden","Signal" };
