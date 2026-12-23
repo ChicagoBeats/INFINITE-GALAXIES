@@ -1,6 +1,7 @@
 #include <JuceHeader.h>
 #include "Screens.h"
 #include "Library.h"
+#include "OneShots.h"
 
 // The sound chosen in the browser. Written by the message thread, copied by voices.
 struct Current
@@ -68,14 +69,14 @@ struct Voice : juce::SynthesiserVoice
 
 struct Processor : juce::AudioProcessor
 {
-    std::atomic<int> screen { 0 }; Current cur; Design design; juce::Reverb verb; juce::dsp::Chorus<float> chorus; juce::AudioBuffer<float> echo; int echoPos = 0; int scale = 50; juce::Synthesiser synth; juce::MidiKeyboardState keys;
+    ShotPlayer shots; std::atomic<int> screen { 0 }; Current cur; Design design; juce::Reverb verb; juce::dsp::Chorus<float> chorus; juce::AudioBuffer<float> echo; int echoPos = 0; int scale = 50; juce::Synthesiser synth; juce::MidiKeyboardState keys;
     Processor() : AudioProcessor (BusesProperties().withOutput ("Out", juce::AudioChannelSet::stereo()))
     { cur.choose (0, 7); synth.addSound (new Sound()); for (int i = 0; i < 16; ++i) synth.addVoice (new Voice (screen, cur, design)); }
     void prepareToPlay (double rate, int) override { synth.setCurrentPlaybackSampleRate (rate); keys.reset(); verb.setSampleRate (rate); chorus.prepare ({ rate, 8192, 2 }); echo.setSize (2, (int) (rate * 0.375)); echo.clear(); echoPos = 0; }
     void releaseResources() override {}
     bool isBusesLayoutSupported (const BusesLayout& l) const override { return l.getMainOutputChannelSet() == juce::AudioChannelSet::stereo(); }
     void processBlock (juce::AudioBuffer<float>& a, juce::MidiBuffer& m) override
-    { juce::ScopedNoDenormals d; a.clear(); keys.processNextMidiBuffer (m, 0, a.getNumSamples(), true); synth.renderNextBlock (a, m, 0, a.getNumSamples()); effects (a); }
+    { juce::ScopedNoDenormals d; a.clear(); keys.processNextMidiBuffer (m, 0, a.getNumSamples(), true); synth.renderNextBlock (a, m, 0, a.getNumSamples()); effects (a); shots.render (a, m, getSampleRate()); }
     void effects (juce::AudioBuffer<float>& a)
     {
         float x[NP]; design.get (screen.load(), cur, x); const float rv = x[10], ch = x[11], dl = x[12];
@@ -103,7 +104,8 @@ struct Processor : juce::AudioProcessor
     void changeProgramName (int, const juce::String&) override {}
     void getStateInformation (juce::MemoryBlock& d) override
     { juce::MemoryOutputStream s (d, false); s.writeInt (screen.load()); s.writeInt (scale); s.writeInt (cur.cat); s.writeInt64 (cur.index); s.writeString (cur.galaxy); s.writeInt ((int) cur.seed);
-      for (int i = 0; i < numScreens; ++i) if (design.on[i]) { s.writeInt (i); for (float x : design.v[i]) s.writeFloat (x); } }
+      for (int i = 0; i < numScreens; ++i) if (design.on[i]) { s.writeInt (i); for (float x : design.v[i]) s.writeFloat (x); }
+      s.writeInt (-1); s.writeString (shots.path); s.writeFloat (shots.shotVolume.load()); s.writeFloat (shots.synthVolume.load()); }
     void setStateInformation (const void* data, int size) override
     {
         if (size < 20) return; juce::MemoryInputStream s (data, (size_t) size, false);
@@ -112,7 +114,9 @@ struct Processor : juce::AudioProcessor
         const auto g = s.readString(); if (g.isNotEmpty()) cur.chooseGalaxy (g);
         const auto v = (uint32_t) s.readInt(); if (v != 0) cur.randomize (v);
         cur.fresh = false; for (int i = 0; i < 128; ++i) design.reset (i);
-        while (! s.isExhausted()) { const int i = juce::jlimit (0, numScreens - 1, s.readInt()); for (float& x : design.v[i]) x = s.readFloat(); design.on[i] = true; }
+        while (! s.isExhausted()) { const int raw = s.readInt();
+            if (raw == -1) { const juce::File f (s.readString()); shots.shotVolume = s.readFloat(); shots.synthVolume = s.readFloat(); if (f.existsAsFile()) shots.load (f); else shots.clear(); break; }
+            const int i = juce::jlimit (0, numScreens - 1, raw); for (float& x : design.v[i]) x = s.readFloat(); design.on[i] = true; }
     }
 };
 
@@ -196,10 +200,11 @@ struct Editor : juce::AudioProcessorEditor
         const auto n = juce::jlimit<juce::int64> (1, lib::cats()[(size_t) category].count, t.getLargeIntValue()) - 1;
         p.cur.choose (category, n); showPage (category, n);
     }
-    Processor& p; Panel panel; juce::TextButton design { "Sound design" }; juce::ComboBox pick, size; juce::Image art; int held = -1;
-    Editor (Processor& o) : AudioProcessorEditor (o), p (o), panel (o)
+    Processor& p; Panel panel; juce::TextButton design { "Sound design" }; juce::TextButton shotsButton { "User One Shots" }; ShotBrowser browser; juce::ComboBox pick, size; juce::Image art; int held = -1;
+    Editor (Processor& o) : AudioProcessorEditor (o), p (o), panel (o), browser (o.shots)
     {
         design.setClickingTogglesState (true); addAndMakeVisible (design); addChildComponent (panel);
+        addAndMakeVisible (shotsButton); addChildComponent (browser); shotsButton.onClick = [this] { toggleShots(); };
         design.onClick = [this] { panel.setVisible (design.getToggleState()); panel.refresh(); panel.toFront (false); };
         for (int i = 0; i < numScreens; ++i) pick.addItem (screens[i].name, i + 1);
         for (int s : { 40, 50, 60, 75, 100 }) size.addItem (juce::String (s) + "%", s);
@@ -221,6 +226,7 @@ struct Editor : juce::AudioProcessorEditor
     }
     ~Editor() override { release(); catBox.setLookAndFeel (nullptr); nameBox.setLookAndFeel (nullptr); }
     void fit() { setSize (1448 * p.scale / 100, 1086 * p.scale / 100 + 28); }
+    void toggleShots() { release(); browser.setVisible (! browser.isVisible()); if (browser.isVisible()) { browser.open(); browser.toFront (false); } }
     void load()
     {
         const auto name = juce::String::formatted ("s%02d_jpg", p.screen.load()); int n = 0;
@@ -230,7 +236,7 @@ struct Editor : juce::AudioProcessorEditor
     juce::Rectangle<float> artArea() const
     { return juce::RectanglePlacement (juce::RectanglePlacement::centred).appliedTo (art.getBounds().toFloat(), getLocalBounds().withTrimmedTop (28).toFloat()); }
     void paint (juce::Graphics& g) override { g.fillAll (juce::Colours::black); g.setImageResamplingQuality (juce::Graphics::highResamplingQuality); g.drawImage (art, artArea()); }
-    void resized() override { pick.setBounds (2, 2, getWidth() - 204, 24); design.setBounds (getWidth() - 200, 2, 108, 24);
+    void resized() override { pick.setBounds (2, 2, getWidth() - 322, 24); shotsButton.setBounds (getWidth() - 316, 2, 112, 24); browser.setBounds (getLocalBounds().withTrimmedTop (28)); design.setBounds (getWidth() - 200, 2, 108, 24);
         const auto a = artArea(); const int keysTop = (int) (a.getY() + a.getHeight() * screens[p.screen.load()].top), ph = juce::jmin (210, keysTop - 30);
         panel.setBounds (0, keysTop - ph, getWidth(), ph); size.setBounds (getWidth() - 90, 2, 88, 24); placeBrowser(); }
     void placeBrowser()
@@ -261,6 +267,7 @@ struct Editor : juce::AudioProcessorEditor
         const auto r = artArea(); const float x = (e.position.x - r.getX()) * 1448.0f / r.getWidth(), y = (e.position.y - r.getY()) * 1448.0f / r.getWidth();
         if (p.screen == 0 && y >= 18 && y < 63 && x >= 752 && x < 870)
         { if (x < 792) pickPreset (p.cur.cat, p.cur.index - 1); else if (x < 832) pickPreset (p.cur.cat, p.cur.index + 1); else randomPreset(); return; }
+        if (p.screen == 0 && y >= 16 && y < 76 && x >= 1218 && x < 1266) { toggleShots(); return; }   // ARP
         press (e);
     }
     void mouseDrag (const juce::MouseEvent& e) override { press (e); }
