@@ -268,6 +268,11 @@ struct Editor : juce::AudioProcessorEditor
         if (p.screen == 0 && y >= 18 && y < 63 && x >= 752 && x < 870)
         { if (x < 792) pickPreset (p.cur.cat, p.cur.index - 1); else if (x < 832) pickPreset (p.cur.cat, p.cur.index + 1); else randomPreset(); return; }
         if (p.screen == 0 && y >= 16 && y < 76 && x >= 1218 && x < 1266) { toggleShots(); return; }   // ARP
+        if (juce::String (screens[p.screen.load()].name) == "ONE SHOTS")
+        {   // ARP, WAV Files and Load open the one-shot browser
+            const float u = (e.position.x - r.getX()) / r.getWidth() * 1536.0f, v = (e.position.y - r.getY()) / r.getHeight() * 1024.0f;
+            if ((u >= 1311 && u < 1372 && v >= 20 && v < 78) || (u >= 137 && u < 238 && v >= 163 && v < 196) || (u >= 27 && u < 192 && v >= 609 && v < 643)) { toggleShots(); return; }
+        }
         press (e);
     }
     void mouseDrag (const juce::MouseEvent& e) override { press (e); }
